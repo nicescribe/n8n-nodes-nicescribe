@@ -167,6 +167,13 @@ export function applyFolderQuery(qs: IDataObject, folderId?: string): void {
 	qs.folder = folderId;
 }
 
+interface ApiErrorPayload {
+	error?: {
+		code?: string;
+		message?: string;
+	};
+}
+
 interface HttpErrorShape {
 	statusCode?: number;
 	httpCode?: string | number;
@@ -174,13 +181,36 @@ interface HttpErrorShape {
 	response?: {
 		status?: number;
 		headers?: Record<string, string | string[] | undefined>;
-		body?: {
-			error?: {
-				code?: string;
-				message?: string;
-			};
+		body?: ApiErrorPayload | string;
+		data?: ApiErrorPayload | string;
+	};
+	context?: {
+		data?: ApiErrorPayload | string;
+		headers?: Record<string, string | string[] | undefined>;
+	};
+	cause?: {
+		response?: {
+			status?: number;
+			headers?: Record<string, string | string[] | undefined>;
+			body?: ApiErrorPayload | string;
+			data?: ApiErrorPayload | string;
 		};
 	};
+}
+
+function parseErrorPayload(raw: ApiErrorPayload | string | undefined): ApiErrorPayload['error'] | undefined {
+	if (!raw) {
+		return undefined;
+	}
+	if (typeof raw === 'string') {
+		try {
+			const parsed = JSON.parse(raw) as ApiErrorPayload;
+			return parsed?.error;
+		} catch {
+			return undefined;
+		}
+	}
+	return raw.error;
 }
 
 function getHeader(
@@ -205,10 +235,21 @@ export function createFriendlyApiError(
 	itemIndex?: number,
 ): NodeApiError {
 	const err = (error ?? {}) as HttpErrorShape;
-	const status = err.statusCode ?? err.response?.status ?? Number(err.httpCode);
-	const apiCode = err.response?.body?.error?.code;
-	const apiMessage = err.response?.body?.error?.message;
-	const retryAfter = getHeader(err.response?.headers, 'retry-after');
+	const rawStatus =
+		err.statusCode ?? err.response?.status ?? err.cause?.response?.status ?? (err.httpCode != null ? Number(err.httpCode) : NaN);
+	const status = Number.isFinite(rawStatus) && rawStatus > 0 ? rawStatus : NaN;
+	const apiError =
+		parseErrorPayload(err.response?.body) ??
+		parseErrorPayload(err.response?.data) ??
+		parseErrorPayload(err.context?.data) ??
+		parseErrorPayload(err.cause?.response?.data) ??
+		parseErrorPayload(err.cause?.response?.body);
+	const apiCode = apiError?.code;
+	const apiMessage = apiError?.message;
+	const retryAfter =
+		getHeader(err.response?.headers, 'retry-after') ??
+		getHeader(err.cause?.response?.headers, 'retry-after') ??
+		getHeader(err.context?.headers, 'retry-after');
 
 	let message = apiMessage || err.message || 'NiceScribe API request failed';
 	let description: string | undefined;
@@ -266,7 +307,18 @@ export function createFriendlyApiError(
 			'Creating new transcriptions from n8n is temporarily unavailable, while reading existing transcripts remains available.';
 	}
 
-	return new NodeApiError(context.getNode(), error as JsonObject, {
+	// Passing an existing `NodeApiError` back into `new NodeApiError` returns the original unmodified instance
+	// in n8n-workflow, discarding our custom `message` and `description`. Unwrap into a plain object first.
+	const errorPayload: JsonObject =
+		error instanceof NodeApiError
+			? ({
+					statusCode: Number.isFinite(status) ? status : undefined,
+					message: apiMessage ?? err.message,
+					...(apiError ? { error: apiError } : {}),
+				} as JsonObject)
+			: (error as JsonObject);
+
+	return new NodeApiError(context.getNode(), errorPayload, {
 		message,
 		description,
 		httpCode: Number.isFinite(status) ? String(status) : undefined,
@@ -430,6 +482,7 @@ export async function uploadBinaryToNiceScribe(
 	}
 
 	try {
+		const uploadedParts: Array<{ PartNumber: number; ETag: string }> = [];
 		for (let startPart = 1; startPart <= upload.partCount; startPart += SIGN_PARTS_BATCH_SIZE) {
 			const endPart = Math.min(upload.partCount, startPart + SIGN_PARTS_BATCH_SIZE - 1);
 			const partNumbers: number[] = [];
@@ -464,23 +517,33 @@ export async function uploadBinaryToNiceScribe(
 				const end = Math.min(offset + upload.partSize, params.buffer.byteLength);
 				const chunk = params.buffer.subarray(offset, end);
 				// Direct PUT to presigned R2 URL — deliberately uses httpRequest (never httpRequestWithAuthentication).
-				await context.helpers.httpRequest({
+				const putResponse = (await context.helpers.httpRequest({
 					method: 'PUT',
 					url: part.url,
 					body: chunk,
 					json: false,
-				});
+					returnFullResponse: true,
+				})) as { headers?: Record<string, string | string[] | undefined> } | undefined;
+				const etag = getHeader(putResponse?.headers, 'etag')?.trim();
+				if (etag) {
+					uploadedParts.push({ PartNumber: part.partNumber, ETag: etag });
+				}
 			}
 		}
+
+		// n8n's request helper strips empty `{}` object bodies (`removeEmptyBody`).
+		// Pass the collected ETag manifest directly (or a raw `'{}'` JSON string if a proxy omitted ETags).
+		const completeOptions: Partial<IHttpRequestOptions> =
+			uploadedParts.length === upload.partCount
+				? { body: { parts: uploadedParts } }
+				: { body: '{}', headers: { 'Content-Type': 'application/json' } };
 
 		const completed = await niceScribeApiRequest<{ upload: NiceScribeUpload }>(
 			context,
 			'POST',
 			`/api/v1/uploads/${encodeURIComponent(upload.id)}/complete`,
 			{},
-			{
-				body: {},
-			},
+			completeOptions,
 			itemIndex,
 		);
 		return completed.upload ?? upload;

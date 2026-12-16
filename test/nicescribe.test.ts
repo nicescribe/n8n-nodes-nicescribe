@@ -7,6 +7,7 @@ import type {
 	INode,
 	IPollFunctions,
 } from 'n8n-workflow';
+import { NodeApiError } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 import { NiceScribeOAuth2Api } from '../credentials/NiceScribeOAuth2Api.credentials';
 import {
@@ -220,6 +221,45 @@ describe('GenericFunctions helpers', () => {
 			response: { status: 503, body: { error: { code: 'app_create_disabled' } } },
 		});
 		expect(errCreateDisabled.description).toContain('reading existing transcripts remains available');
+
+		// Real n8n 2.x NodeApiError instance returned by httpRequestWithAuthentication:
+		// `new NodeApiError(node, existingNodeApiError, opts)` returns the unmodified original unless unwrapped.
+		const wrappedBusy = new NodeApiError(ctx.getNode(), {
+			statusCode: 409,
+			error: {
+				code: 'transcription_in_progress',
+				message: 'Another transcription is already in progress',
+			},
+		}, { httpCode: '409', message: 'Conflict' });
+		wrappedBusy.context = {
+			data: {
+				error: {
+					code: 'transcription_in_progress',
+					message: 'Another transcription is already in progress',
+				},
+			},
+		};
+		const errN8n2Busy = createFriendlyApiError(ctx, wrappedBusy);
+		expect(errN8n2Busy.message).toContain('already in progress');
+		expect(errN8n2Busy.description).toContain('1 active transcription or upload');
+
+		const wrappedLink = new NodeApiError(ctx.getNode(), {
+			statusCode: 400,
+			error: {
+				code: 'unsupported_link',
+				message: 'Only YouTube links are supported',
+			},
+		}, { httpCode: '400', message: 'Bad request - please check your parameters' });
+		wrappedLink.context = {
+			data: {
+				error: {
+					code: 'unsupported_link',
+					message: 'Only YouTube links are supported',
+				},
+			},
+		};
+		const errN8n2Link = createFriendlyApiError(ctx, wrappedLink);
+		expect(errN8n2Link.description).toContain('YouTube');
 	});
 
 	it('seeds initial poll state without emitting backlog, then emits new files oldest-first', () => {
@@ -583,8 +623,10 @@ describe('NiceScribe action node', () => {
 				rawHttpRequest: async (opts) => {
 					expect(opts.method).toBe('PUT');
 					expect(opts.headers).toBeUndefined();
+					expect(opts.returnFullResponse).toBe(true);
 					putChunks.push(opts.body as Buffer);
-					return '';
+					const partNo = putChunks.length;
+					return { headers: { etag: `"etag-${partNo}"` } };
 				},
 			},
 		);
@@ -599,6 +641,12 @@ describe('NiceScribe action node', () => {
 			'POST /api/v1/uploads/upload-1/complete',
 			'POST /api/v1/files',
 		]);
+		expect(apiCalls[2].body).toEqual({
+			parts: [
+				{ PartNumber: 1, ETag: '"etag-1"' },
+				{ PartNumber: 2, ETag: '"etag-2"' },
+			],
+		});
 		expect(apiCalls[3].body).toEqual({
 			uploadId: 'upload-1',
 			folderId: 'fld-2',
