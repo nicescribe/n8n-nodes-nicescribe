@@ -48,7 +48,7 @@ To disconnect n8n at any time, open **Account Settings → Connected apps** in [
   - **Get Content**: Export a completed transcript as JSON, Markdown, Plain Text, SRT, VTT, CSV, DOCX, or PDF, with optional binary output and subtitle cue options.
   - **Search**: Full-text and filename search across completed transcripts with timestamped snippets.
   - **Transcribe File**: Upload an audio file (up to 100 MB) or video file (up to 500 MB) from a previous n8n step and queue a transcription. Available on all plans (including Free monthly hours).
-  - **Transcribe URL**: Submit a public **YouTube** URL (`youtube.com` or `youtu.be`) for transcription with optional folder, language, speaker labels, English translation, and audio restoration. Available on all plans (including Free monthly hours).
+  - **Transcribe URL**: Submit a public audio or video URL (**YouTube, Google Drive, Dropbox, Facebook, X**, or any public direct media file or supported media page; playlists, live streams, DRM, and login-gated pages are not supported) for transcription with optional folder, language, speaker labels, English translation, and audio restoration. Available on all plans (including Free monthly hours).
 - **Folder**
   - **Get Many**: List folders and file counts.
 - **AI Summary**
@@ -57,7 +57,7 @@ To disconnect n8n at any time, open **Account Settings → Connected apps** in [
 ## Quotas, concurrency, and rate limits
 
 - **Concurrency:** Up to **1 active transcription or upload at a time** per account on the n8n channel. In batch workflows, wait for the previous transcription to finish before submitting the next item.
-- **Upload & link caps:** Audio up to 100 MB, video up to 500 MB; **Transcribe URL** accepts public YouTube links only.
+- **Upload & link caps:** Uploads support audio up to 100 MB and video up to 500 MB; **Transcribe URL** accepts the same public links as the NiceScribe web app (single public media files up to 5 GiB or supported public media pages, up to 2,048 characters).
 - **Rate limits:** 60 read requests per minute and 10 create requests per minute per account.
 
 ## Compatibility

@@ -205,10 +205,38 @@ describe('GenericFunctions helpers', () => {
 		expect(errBusy.description).toContain('1 active transcription or upload');
 
 		const errLink = createFriendlyApiError(ctx, {
-			statusCode: 400,
-			response: { status: 400, body: { error: { code: 'unsupported_link' } } },
+			statusCode: 422,
+			response: { status: 422, body: { error: { code: 'unsupported_link', message: 'Choose a single, finished audio or video' } } },
 		});
-		expect(errLink.description).toContain('YouTube');
+		expect(errLink.message).toContain('single, finished audio or video');
+		expect(errLink.description).toContain('public HTTP(S) audio or video link');
+
+		const errUnavailable = createFriendlyApiError(ctx, {
+			statusCode: 422,
+			response: { status: 422, body: { error: { code: 'link_unavailable' } } },
+		});
+		expect(errUnavailable.message).toContain('unavailable');
+		expect(errUnavailable.description).toContain('Transcribe File');
+
+		const errBlocked = createFriendlyApiError(ctx, {
+			statusCode: 422,
+			response: { status: 422, body: { error: { code: 'link_blocked' } } },
+		});
+		expect(errBlocked.message).toContain('login or age verification');
+		expect(errBlocked.description).toContain('Transcribe File');
+
+		const errTooLarge = createFriendlyApiError(ctx, {
+			statusCode: 422,
+			response: { status: 422, body: { error: { code: 'too_large' } } },
+		});
+		expect(errTooLarge.description).toContain('5 GiB');
+
+		const errResolveFailed = createFriendlyApiError(ctx, {
+			statusCode: 503,
+			response: { status: 503, body: { error: { code: 'resolve_failed' } } },
+		});
+		expect(errResolveFailed.message).toContain('503');
+		expect(errResolveFailed.description).toContain('Transcribe File');
 
 		const errDisabled = createFriendlyApiError(ctx, {
 			statusCode: 503,
@@ -244,22 +272,23 @@ describe('GenericFunctions helpers', () => {
 		expect(errN8n2Busy.description).toContain('1 active transcription or upload');
 
 		const wrappedLink = new NodeApiError(ctx.getNode(), {
-			statusCode: 400,
+			statusCode: 422,
 			error: {
 				code: 'unsupported_link',
-				message: 'Only YouTube links are supported',
+				message: 'Private network links are not allowed',
 			},
-		}, { httpCode: '400', message: 'Bad request - please check your parameters' });
+		}, { httpCode: '422', message: 'Unprocessable entity' });
 		wrappedLink.context = {
 			data: {
 				error: {
 					code: 'unsupported_link',
-					message: 'Only YouTube links are supported',
+					message: 'Private network links are not allowed',
 				},
 			},
 		};
 		const errN8n2Link = createFriendlyApiError(ctx, wrappedLink);
-		expect(errN8n2Link.description).toContain('YouTube');
+		expect(errN8n2Link.message).toContain('Private network links are not allowed');
+		expect(errN8n2Link.description).toContain('private or local network links are not supported');
 	});
 
 	it('seeds initial poll state without emitting backlog, then emits new files oldest-first', () => {
@@ -520,14 +549,14 @@ describe('NiceScribe action node', () => {
 		]);
 	});
 
-	it('submits a YouTube URL transcription with options and Idempotency-Key', async () => {
+	it('submits a public media URL transcription with options and Idempotency-Key', async () => {
 		const calls: IHttpRequestOptions[] = [];
 		const queued = makeFile({ id: 'new-url-1', status: 'queued', source: 'link' });
 		const { ctx } = createExecuteContext(
 			{
 				resource: 'transcript',
 				operation: 'transcribeUrl',
-				mediaUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+				mediaUrl: 'https://cdn.example.com/interview.mp3',
 				transcriptionOptions: {
 					name: 'Demo Talk',
 					folderId: 'fld-9',
@@ -552,7 +581,7 @@ describe('NiceScribe action node', () => {
 		expect(calls[0].url).toBe('https://nicescribe.com/api/v1/files');
 		expect(calls[0].headers).toEqual({ 'Idempotency-Key': 'wf-123' });
 		expect(calls[0].body).toEqual({
-			url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+			url: 'https://cdn.example.com/interview.mp3',
 			name: 'Demo Talk',
 			folderId: 'fld-9',
 			options: {
@@ -562,6 +591,21 @@ describe('NiceScribe action node', () => {
 				restore_audio: true,
 			},
 		});
+	});
+
+	it('rejects overly long Media URLs (> 2048 chars) before calling the API', async () => {
+		const { ctx } = createExecuteContext(
+			{
+				resource: 'transcript',
+				operation: 'transcribeUrl',
+				mediaUrl: `https://example.com/${'a'.repeat(2040)}.mp3`,
+				transcriptionOptions: {},
+			},
+			async () => {
+				throw new Error('should not call API');
+			},
+		);
+		await expect(node.execute.call(ctx)).rejects.toThrow('at most 2,048 characters');
 	});
 
 	it('uploads a multi-part binary file to presigned R2 URLs without auth headers and starts transcription', async () => {

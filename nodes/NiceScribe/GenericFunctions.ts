@@ -254,10 +254,21 @@ export function createFriendlyApiError(
 	let message = apiMessage || err.message || 'NiceScribe API request failed';
 	let description: string | undefined;
 
-	if (status === 400 && apiCode === 'unsupported_link') {
-		message = apiMessage || 'Unsupported media URL (400)';
+	if ((status === 400 || status === 422) && apiCode === 'unsupported_link') {
+		message = apiMessage || `Unsupported media URL (${status})`;
 		description =
-			'Transcribe URL in NiceScribe for n8n only supports public YouTube links (youtube.com or youtu.be). For other media sources, download the file in an earlier step and use Transcribe File.';
+			'Provide a single public HTTP(S) audio or video link (YouTube, Google Drive, Dropbox, Facebook, X, or a direct media file). Playlists, live streams, DRM, and private or local network links are not supported.';
+	} else if (status === 422 && apiCode === 'link_unavailable') {
+		message = apiMessage || 'Media link is unavailable (422)';
+		description =
+			'The linked media may be private, deleted, removed, or unavailable in our server region. Verify the link is publicly accessible or download it earlier in your workflow and use Transcribe File.';
+	} else if (status === 422 && apiCode === 'link_blocked') {
+		message = apiMessage || 'Media link requires login or age verification (422)';
+		description =
+			'NiceScribe can only import publicly accessible links without login, password, or age gates. Download the file in an earlier step and use Transcribe File instead.';
+	} else if (status === 422 && apiCode === 'too_large') {
+		message = apiMessage || 'Linked media exceeds NiceScribe size limit (422)';
+		description = 'Public media links must be 5 GiB or smaller.';
 	} else if (status === 400 && apiCode === 'file_too_large') {
 		message = apiMessage || 'File exceeds NiceScribe upload limit (400)';
 		description =
@@ -273,7 +284,7 @@ export function createFriendlyApiError(
 	} else if ((status === 402 || status === 422) && apiCode === 'too_long') {
 		message = apiMessage || `Media duration exceeds your NiceScribe plan limit (${status})`;
 		description =
-			'The file or YouTube video exceeds the single-file duration cap for your current NiceScribe plan.';
+			'The file or linked media exceeds the single-file duration cap for your current NiceScribe plan.';
 	} else if (status === 403 && apiCode === 'insufficient_scope') {
 		message = 'Missing required NiceScribe permission (403: insufficient_scope)';
 		description =
@@ -298,6 +309,10 @@ export function createFriendlyApiError(
 		message = `NiceScribe rate limit exceeded (429).${waitHint}`;
 		description =
 			'NiceScribe for n8n allows up to 60 read requests per minute and 10 create requests per minute per account.';
+	} else if (status === 503 && apiCode === 'resolve_failed') {
+		message = apiMessage || 'Could not inspect the link right now (503)';
+		description =
+			'NiceScribe could not inspect the URL right now. Retry shortly, or download the file in an earlier step and use Transcribe File.';
 	} else if (status === 503 && apiCode === 'app_disabled') {
 		message = apiMessage || 'NiceScribe for n8n is temporarily disabled (503)';
 		description = 'The NiceScribe for n8n integration is temporarily unavailable. Please try again later.';

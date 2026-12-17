@@ -123,7 +123,7 @@ export class NiceScribe implements INodeType {
 					{
 						name: 'Transcribe URL',
 						value: 'transcribeUrl',
-						description: 'Submit a public YouTube URL for transcription',
+						description: 'Submit a public audio or video URL for transcription',
 						action: 'Transcribe a URL',
 					},
 				],
@@ -598,13 +598,14 @@ export class NiceScribe implements INodeType {
 			//         transcript:transcribeUrl
 			// ----------------------------------
 			{
-				displayName: 'YouTube URL',
+				displayName: 'Media URL',
 				name: 'mediaUrl',
 				type: 'string',
 				required: true,
 				default: '',
-				placeholder: 'https://www.youtube.com/watch?v=...',
-				description: 'Public YouTube URL (youtube.com or youtu.be) to import and transcribe',
+				placeholder: 'https://www.youtube.com/watch?v=... or https://example.com/audio.mp3',
+				description:
+					'Public HTTP(S) audio or video link (YouTube, Google Drive, Dropbox, Facebook, X, or a direct media file URL; playlists, live streams, and login-gated pages are not supported)',
 				displayOptions: {
 					show: {
 						resource: ['transcript'],
@@ -1049,7 +1050,14 @@ export class NiceScribe implements INodeType {
 						if (!mediaUrl || !/^https?:\/\//i.test(mediaUrl)) {
 							throw new NodeOperationError(
 								this.getNode(),
-								'YouTube URL must be a valid http:// or https:// URL',
+								'Media URL must be a valid http:// or https:// URL',
+								{ itemIndex: i },
+							);
+						}
+						if (mediaUrl.length > 2048) {
+							throw new NodeOperationError(
+								this.getNode(),
+								'Media URL must be at most 2,048 characters',
 								{ itemIndex: i },
 							);
 						}
